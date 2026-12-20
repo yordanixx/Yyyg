@@ -1,0 +1,92 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar proyecto
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p proyecto
+
+          ZIP_COUNT=$(find . -maxdepth 1 -type f -name "*.zip" | wc -l | tr -d ' ')
+
+          if [ "$ZIP_COUNT" -ne 1 ]; then
+            echo "Error: debe existir exactamente un ZIP en la raíz."
+            exit 1
+          fi
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
+
+          unzip -q "$ZIP_FILE" -d proyecto
+
+          PROJECT=$(find proyecto -type d -name "ThreeOneOSSix.xcodeproj" -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "No se encontró ThreeOneOSSix.xcodeproj"
+            exit 1
+          fi
+
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+
+          echo "Proyecto encontrado: $PROJECT"
+
+      - name: Verificar esquema
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Compilar 3106
+        run: |
+          set -euo pipefail
+
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme 3106 \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Crear IPA
+        run: |
+          set -euo pipefail
+
+          APP_DIR="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos"
+
+          APP_PATH=$(find "$APP_DIR" -maxdepth 1 -type d -name "*.app" -print -quit)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "No se encontró la aplicación compilada."
+            exit 1
+          fi
+
+          mkdir -p Payload
+          rm -rf Payload/*
+
+          cp -R "$APP_PATH" Payload/
+
+          ditto -c -k --sequesterRsrc --keepParent Payload 3106.ipa
+
+          test -s 3106.ipa
+          echo "IPA generado correctamente."
+
+      - name: Subir IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3106-IPA
+          path: 3106.ipa
+          if-no-files-found: error
